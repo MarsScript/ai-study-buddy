@@ -360,17 +360,16 @@ async function liveRequest(path, method='GET', payload) {
 function updateLivePlanDisplay(data){
   const paid=data?.premium===true&&data?.status==='ACTIVE';
   const courtesy=data?.complimentary_premium===true;
-  const trial=data?.trial_active===true;
-  const active=paid||courtesy||trial;
+  const active=paid||courtesy;
   const unknown=!data;
   $('plan-free-tag').textContent=active?'FREE TIER':unknown?'STATUS UNAVAILABLE':'CURRENT PLAN';
   $('plan-free-button').textContent=active?'Included in Premium':unknown?'Refresh to check plan':'Your current plan';
-  $('plan-premium-tag').textContent=paid?'VERIFIED PAID PREMIUM':trial?'3-DAY TRIAL ACTIVE':courtesy?'COMPLIMENTARY PREMIUM':unknown?'STATUS UNAVAILABLE':'COMING SOON';
+  $('plan-premium-tag').textContent=paid?'VERIFIED PAID PREMIUM':courtesy?'COMPLIMENTARY PREMIUM':unknown?'STATUS UNAVAILABLE':'COMING SOON';
   $('paypal-live-benefit-proof').textContent=active
-    ? (paid?'Live payment verified.':trial?'PayPal-authorized 3-day trial active; no charge yet.':'Complimentary Premium granted without a PayPal charge.')+' Expected AI allowance: 30 generations/day. Generate once and check the server-reported usage below the note to confirm.'
+    ? (paid?'Live payment verified.':'Complimentary Premium granted without a PayPal charge.')+' Expected AI allowance: 30 generations/day. Generate once and check the server-reported usage below the note to confirm.'
     : unknown
       ? 'Could not verify your current plan. No new payment is being collected. Try Check Live Premium status again.'
-      : 'Free tier: 5 AI generations/day. When launched, the 3-day Premium trial requires PayPal approval, then bills $3.99/month unless canceled.';
+      : 'Free tier: 5 AI generations/day. Premium is $3.99/month with PayPal; your first payment is due when you subscribe.';
 }
 async function refreshLive(){
   if(!user)return null;
@@ -379,20 +378,17 @@ async function refreshLive(){
   try{
     const data=await liveRequest('status');
     updateLivePlanDisplay(data);
-    const canBeginTrial=data.live_checkout_enabled===true &&
-      !data.premium && !data.trial_active && !data.complimentary_premium && !data.checkout_in_progress;
-    $('paypal-live-trial-button').disabled=!canBeginTrial;
-    $('paypal-live-trial-button').textContent=data.live_checkout_enabled
-      ? 'Start 3-day free trial with PayPal' : '3-day free trial (coming soon)';
-    $('paypal-live-cancel-trial').hidden=!(data.trial_active===true || data.premium===true || data.checkout_in_progress===true);
-    $('paypal-live-cancel-trial').textContent=data.trial_active?'Cancel my free trial':data.premium?'Cancel my PayPal subscription':'Cancel pending PayPal signup';
+    const canSubscribe=data.live_checkout_enabled===true &&
+      !data.premium && !data.complimentary_premium && !data.checkout_in_progress;
+    $('paypal-live-subscribe-button').disabled=!canSubscribe;
+    $('paypal-live-subscribe-button').textContent=data.live_checkout_enabled
+      ? 'Subscribe for $3.99/month with PayPal' : 'Subscribe with PayPal (coming soon)';
+    $('paypal-live-cancel-subscription').hidden=!(data.premium===true || data.checkout_in_progress===true);
+    $('paypal-live-cancel-subscription').textContent=data.premium?'Cancel my PayPal subscription':'Cancel pending PayPal signup';
     if(data.premium===true && data.status==='ACTIVE'){
       $('profile-plan').textContent='Premium (Live)';
       const expiry=data.premium_expires_at?new Date(data.premium_expires_at).toLocaleDateString():'the end of your paid period';
       label.textContent='✓ Verified Live Premium is active until '+expiry+'.';
-    }else if(data.trial_active===true){
-      $('profile-plan').textContent='Premium (3-day free trial)';
-      label.textContent='✓ Trial active. No charge yet. First $3.99 monthly payment is scheduled after '+new Date(data.trial_expires_at).toLocaleString()+' unless you cancel beforehand.';
     }else if(data.complimentary_premium===true){
       $('profile-plan').textContent='Premium (Complimentary)';
       label.textContent='✓ Complimentary Premium (no PayPal charge) through '+new Date(data.complimentary_expires_at).toLocaleString()+'.';
@@ -405,36 +401,34 @@ async function refreshLive(){
     return data;
   }catch(err){
     updateLivePlanDisplay(null);
-    $('paypal-live-trial-button').disabled=true;
-    $('paypal-live-cancel-trial').hidden=true;
+    $('paypal-live-subscribe-button').disabled=true;
+    $('paypal-live-cancel-subscription').hidden=true;
     label.textContent='Live subscription check unavailable: '+err.message;
     return null;
   }
 }
 // Only PayPal handles payment-method approval; the app never receives card numbers.
-$('paypal-live-trial-button').onclick=async()=>{
-  const btn=$('paypal-live-trial-button');
+$('paypal-live-subscribe-button').onclick=async()=>{
+  const btn=$('paypal-live-subscribe-button');
   if(btn.disabled)return;
-  if(!window.confirm('Start your 3-day Premium trial through PayPal? You will authorize a payment method. $0 today; then $3.99/month starting after the 3-day trial unless canceled before then.'))return;
+  if(!window.confirm('Subscribe to AI Study Buddy Premium for $3.99 today and $3.99/month until canceled? Payment is handled by PayPal.'))return;
   btn.disabled=true;
-  $('paypal-live-status').textContent='Opening secure PayPal approval. No charge yet…';
+  $('paypal-live-status').textContent='Opening secure PayPal subscription checkout…';
   try{
     const result=await liveRequest('create','POST',{});
     if(typeof result.url!=='string'||new URL(result.url).hostname!=='www.paypal.com')throw Error('Unexpected PayPal checkout address.');
     window.location.assign(result.url);
   }catch(err){
-    $('paypal-live-status').textContent='Unable to start trial: '+err.message;
+    $('paypal-live-status').textContent='Unable to start subscription: '+err.message;
     await refreshLive();
   }
 };
-$('paypal-live-cancel-trial').onclick=async()=>{
+$('paypal-live-cancel-subscription').onclick=async()=>{
   const latest=await refreshLive();
-  if(!latest || !(latest.trial_active || latest.premium || latest.checkout_in_progress))return;
-  const message=latest.trial_active
-    ? 'Cancel your PayPal trial now? Free Premium access will end immediately, and monthly billing will be stopped.'
-    : 'Cancel this PayPal subscription now? Premium access (if any) will end immediately and future recurring billing will be stopped.';
+  if(!latest || !(latest.premium || latest.checkout_in_progress))return;
+  const message='Cancel this PayPal subscription now? Premium access (if any) will end immediately and future recurring billing will be stopped.';
   if(!window.confirm(message))return;
-  const btn=$('paypal-live-cancel-trial');
+  const btn=$('paypal-live-cancel-subscription');
   btn.disabled=true;
   try{
     await liveRequest('cancel','POST',{});
