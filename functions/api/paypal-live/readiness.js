@@ -18,12 +18,12 @@ export async function onRequestGet({env}){
     const planActive=plan.status==='ACTIVE';
     const checkoutEnabled=env.PAYPAL_LIVE_CHECKOUT_ENABLED==='true';
     const auditApproved=env.PAYPAL_LIVE_BILLING_AUDIT_APPROVED==='true';
-    const trialConfigured=isThreeDayTrialPlan(plan);
+    const paidPlanConfigured=isMonthlyPaidPlan(plan);
     // Readiness checks plan shape; it does not approve payments or audit billing.
     return json({
       service:'AI Study Buddy PayPal Live readiness',
       read_only:true,
-      sandbox_unchanged:true,
+      payment_mode:'monthly_no_trial',
       plan_status:plan.status,
       plan_monthly_usd_3_99:billingIsMonthly&&priceIsCorrect,
       paid_monthly_plan:paidPlanConfigured,
