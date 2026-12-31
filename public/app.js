@@ -16,7 +16,7 @@ function selectView(name){
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+name));
   document.querySelectorAll('.nav-item').forEach(x=>x.classList.toggle('active',x.dataset.view===name));
   $('page-crumb').textContent=labels[name]; $('sidebar').classList.remove('open');
-  if(name==='flashcards')renderStudyCard(); if(name==='quiz')renderQuiz(); if(name==='premium' && user) void refreshSandbox().then(refreshLive);
+  if(name==='flashcards')renderStudyCard(); if(name==='quiz')renderQuiz(); if(name==='premium' && user) void refreshLive();
   if(name==='help' && user)void loadTicketList(false);
   if(name==='support' && user && supportRole==='owner')void loadTicketList(true);
   window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
@@ -27,7 +27,7 @@ function toggleMode(next){mode=next;$('tab-login').classList.toggle('active',nex
 $('tab-login').onclick=()=>toggleMode('login'); $('tab-signup').onclick=()=>toggleMode('signup');
 $('auth-form').onsubmit=async e=>{e.preventDefault();const email=$('email').value.trim(),password=$('password').value;$('auth-msg').textContent='One moment…';try{const {data,error}=mode==='signup'?await db.auth.signUp({email,password,options:{emailRedirectTo:location.origin}}):await db.auth.signInWithPassword({email,password});if(error)throw error;$('auth-msg').textContent=mode==='signup'&&!data.session?'Check your email for the confirmation link, then sign in.':'Signed in!';}catch(err){$('auth-msg').textContent=err.message;}};
 function prepareApp(){const label=user.email?.split('@')[0]||'Student';$('profile-name').textContent=label;$('avatar').textContent=label.slice(0,1).toUpperCase();$('settings-email').textContent=user.email||'Student';$('welcome-text').replaceChildren(document.createTextNode('Welcome back, '+label+' '),create('span','✦','spark'));}
-async function onAuth(){try{const {data:{user:current}}=await db.auth.getUser();user=current;$('auth').hidden=!!user;$('workspace').hidden=!user;$('signout').hidden=!user;$('top-new-note').hidden=!user;if(user){prepareApp();await Promise.all([loadNotes(),loadFlashcards(),loadQuizzes()]);await refreshSupportRole();setupStudentSupport();void loadTicketList(false);await refreshSandbox();await refreshLive();await maybeCompletePaypalReturn();await maybeCompleteLiveReturn();}else{notes=[];cards=[];quizzes=[];supportRole=null;selectedSupportEmail=null;$('support-nav').hidden=true;$('support-customer-result').hidden=true;$('support-grant-controls').hidden=true; resetTicketUI(); $('profile-plan').textContent='Free account';}}catch(err){console.warn('Authentication error',err);}}
+async function onAuth(){try{const {data:{user:current}}=await db.auth.getUser();user=current;$('auth').hidden=!!user;$('workspace').hidden=!user;$('signout').hidden=!user;$('top-new-note').hidden=!user;if(user){prepareApp();await Promise.all([loadNotes(),loadFlashcards(),loadQuizzes()]);await refreshSupportRole();setupStudentSupport();void loadTicketList(false);await refreshLive();await maybeCompleteLiveReturn();}else{notes=[];cards=[];quizzes=[];supportRole=null;selectedSupportEmail=null;$('support-nav').hidden=true;$('support-customer-result').hidden=true;$('support-grant-controls').hidden=true; resetTicketUI(); $('profile-plan').textContent='Free account';}}catch(err){console.warn('Authentication error',err);}}
 db.auth.onAuthStateChange(()=>setTimeout(onAuth,0));onAuth();
 $('signout').onclick=$('settings-signout').onclick=()=>db.auth.signOut();
 $('top-new-note').onclick=()=>{newNote();selectView('notes')}; $('new-note').onclick=newNote;
@@ -441,7 +441,7 @@ $('paypal-live-cancel-subscription').onclick=async()=>{
 $('paypal-live-refresh').onclick=async()=>{
   const btn=$('paypal-live-refresh');
   btn.disabled=true;
-  try{await refreshSandbox();await refreshLive();}
+  try{await refreshLive();}
   finally{btn.disabled=false;}
 };
 $('paypal-live-reconcile').onclick=async()=>{
@@ -482,128 +482,10 @@ async function maybeCompleteLiveReturn(){
   try{
     const result=await liveRequest('confirm','POST',{checkout_id:checkoutId});
     await refreshLive();
-    if(result.trial_active)label.textContent='✓ PayPal approved your payment method. Your three-day free trial is active; $0 charged today.';
-    else if(!result.premium)label.textContent='PayPal checkout received. Approval verification is pending. Status: '+result.status+'.';
+    if(!result.premium)label.textContent='PayPal checkout received. Approval verification is pending. Status: '+result.status+'.';
     history.replaceState(null,'',location.pathname);
   }catch(err){
     label.textContent='Live payment verification is incomplete: '+err.message+'. You can retry from your account.';
   }
 }
 
-// PayPal Sandbox v3: account-bound checkout. No live charges or live keys.
-const EXPECTED_PAYPAL_VERSION = 'paypal-v3-2026-10-28';
-const paypalStatus = $('paypal-sandbox-status');
-let paypalReturnBusy = false;
-async function paypalRequest(path, method = 'GET', payload) {
-  const { data: { session } } = await db.auth.getSession();
-  if (!session) throw Error('Please sign in to finish your Sandbox checkout.');
-  const response = await fetch('/api/paypal/' + path, {
-    method,
-    headers: { authorization: 'Bearer ' + session.access_token, 'content-type': 'application/json' },
-    body: payload === undefined ? undefined : JSON.stringify(payload)
-  });
-  const data = await response.json().catch(() => null);
-  if (!data) throw Error('The payment endpoint is unavailable. Check your Cloudflare deployment.');
-  if (data.version !== EXPECTED_PAYPAL_VERSION) throw Error('Your website is still using the old payment backend. Open /api/paypal/health to verify that the v3 deployment is live.');
-  if (!response.ok) throw Error((data.code ? data.code + ': ' : '') + (data.error || 'PayPal request failed.'));
-  return data;
-}
-async function refreshSandbox() {
-  if (!user) return null;
-  try {
-    const result = await paypalRequest('status');
-    const isActive = result.premium === true && result.status === 'ACTIVE';
-    $('profile-plan').textContent = isActive ? 'Premium (Sandbox)' : 'Free account';
-    $('paypal-sandbox-button').disabled = isActive;
-    $('paypal-sandbox-button').textContent = isActive ? '✓ Premium test active' : 'Test Premium checkout (Sandbox)';
-    const messages = {
-      FREE: 'No Sandbox subscription linked to this student yet.',
-      APPROVAL_PENDING: 'Approval pending. Finish the PayPal Sandbox checkout, then check status.',
-      APPROVED: 'PayPal approved checkout. Waiting for subscription activation; check status again shortly.',
-      CANCELLED: 'Sandbox subscription cancelled. Premium is not active.',
-      SUSPENDED: 'Sandbox subscription suspended. Premium is not active.',
-      EXPIRED: 'Sandbox subscription expired. Premium is not active.',
-      NOT_FOUND: 'An older Sandbox subscription is unavailable. You can start a fresh test with the “Test Premium checkout (Sandbox)” button above. No real payment was taken.'
-    };
-    paypalStatus.textContent = isActive
-      ? '✓ Premium ACTIVE (Sandbox). No real payment was taken.'
-      : (messages[result.status] || 'PayPal Sandbox status: ' + result.status);
-    return result;
-  } catch (err) {
-    $('profile-plan').textContent = 'Free account';
-    paypalStatus.textContent = 'Verification error: ' + err.message;
-    return null;
-  }
-}
-$('paypal-sandbox-button').onclick = async () => {
-  const button = $('paypal-sandbox-button');
-  button.disabled = true;
-  paypalStatus.textContent = 'Creating your secure Sandbox checkout…';
-  try {
-    const result = await paypalRequest('create', 'POST');
-    if (result.already_active) {
-      paypalStatus.textContent = '✓ This student already has an active Sandbox Premium subscription.';
-      await refreshSandbox();
-      return;
-    }
-    if (!result.url || !result.subscription_id || !result.checkout_id) throw Error('Incomplete PayPal checkout response.');
-    sessionStorage.setItem('paypal_checkout_v3', JSON.stringify({
-      user_id: user.id, subscription_id: result.subscription_id, checkout_id: result.checkout_id
-    }));
-    location.assign(result.url);
-  } catch (err) {
-    paypalStatus.textContent = err.message;
-    button.disabled = false;
-  }
-};
-// Add a safe manual refresh button; this does not perform a checkout.
-const paypalRefresh = create('button', '↻ Check my Premium status', 'btn btn-outline');
-paypalRefresh.type = 'button';
-paypalRefresh.style.marginTop = '12px';
-paypalRefresh.onclick = async () => {
-  paypalRefresh.disabled = true;
-  try {
-    const pending = JSON.parse(sessionStorage.getItem('paypal_checkout_v3') || 'null');
-    if (pending?.user_id === user?.id) {
-      const result = await paypalRequest('confirm', 'POST', { checkout_id: pending.checkout_id, subscription_id: pending.subscription_id });
-      if (result.premium) sessionStorage.removeItem('paypal_checkout_v3');
-    } else if (sessionStorage.getItem('paypal_test_subscription_id')) {
-      // Safe legacy recovery only if PayPal confirms the original student UUID.
-      const result = await paypalRequest('confirm', 'POST', { subscription_id: sessionStorage.getItem('paypal_test_subscription_id') });
-      if (result.premium) sessionStorage.removeItem('paypal_test_subscription_id');
-    }
-    await refreshSandbox();
-  } catch (err) { paypalStatus.textContent = err.message; }
-  finally { paypalRefresh.disabled = false; }
-};
-paypalStatus.insertAdjacentElement('afterend', paypalRefresh);
-async function maybeCompletePaypalReturn() {
-  if (!user || paypalReturnBusy) return;
-  const p = new URLSearchParams(location.search);
-  if (!p.has('paypal_return') && !p.has('paypal_cancel')) return;
-  paypalReturnBusy = true;
-  selectView('premium');
-  if (p.has('paypal_cancel')) {
-    paypalStatus.textContent = 'Sandbox checkout was cancelled. No real payment was taken.';
-    history.replaceState(null, '', location.pathname);
-    paypalReturnBusy = false;
-    return;
-  }
-  try {
-    const stored = JSON.parse(sessionStorage.getItem('paypal_checkout_v3') || 'null');
-    const checkoutId = p.get('checkout_id') || (stored?.user_id === user.id ? stored.checkout_id : undefined);
-    const subId = stored?.user_id === user.id ? stored.subscription_id : undefined;
-    // Do not trust PayPal return parameters alone. Server verifies authenticated owner and exact plan.
-    const result = await paypalRequest('confirm', 'POST', { checkout_id: checkoutId, subscription_id: subId });
-    if (result.premium) {
-      sessionStorage.removeItem('paypal_checkout_v3');
-      sessionStorage.removeItem('paypal_test_subscription_id');
-      history.replaceState(null, '', location.pathname);
-    }
-    await refreshSandbox();
-    if (!result.premium) paypalStatus.textContent = 'Checkout received. PayPal status: ' + result.status + '. Click “Check my Premium status” after activation.';
-  } catch (err) {
-    paypalStatus.textContent = 'Could not finish Sandbox activation: ' + err.message;
-    // Keep callback URL for retry rather than destroying evidence of checkout.
-  } finally { paypalReturnBusy = false; }
-}
